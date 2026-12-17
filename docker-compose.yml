@@ -1,0 +1,113 @@
+name: online-store24
+
+# Chạy mặc định (MySQL + phpMyAdmin):
+#   docker compose up -d
+# Chạy thêm backend + frontend (sau khi Phase 2/3 có code):
+#   docker compose --profile app up -d --build
+# Reset toàn bộ dữ liệu (init script chạy lại):
+#   docker compose down -v && docker compose up -d
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: online-store24-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-online_store24}
+      MYSQL_USER: ${MYSQL_USER:-store24}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-store24}
+      TZ: Asia/Ho_Chi_Minh
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+07:00
+    ports:
+      - "${MYSQL_PORT:-3310}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      # Chỉ chạy khi volume còn trống (lần đầu hoặc sau `down -v`)
+      - ./backend/src/main/resources/db/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./backend/src/main/resources/db/02_seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+    networks:
+      - store24
+
+  phpmyadmin:
+    image: phpmyadmin:5.2
+    container_name: online-store24-phpmyadmin
+    restart: unless-stopped
+    environment:
+      PMA_HOST: mysql
+      PMA_PORT: 3306
+      UPLOAD_LIMIT: 64M
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "${PMA_PORT:-8081}:80"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - store24
+
+  backend:
+    profiles: ["app"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: online-store24-backend
+    restart: unless-stopped
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-online_store24}?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=Asia/Ho_Chi_Minh
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-store24}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-store24}
+      JWT_SECRET: ${JWT_SECRET:-doi-secret-nay-khi-chay-that-va-toi-thieu-32-ky-tu}
+      APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:8082}
+      VNP_TMN_CODE: ${VNP_TMN_CODE:-}
+      VNP_HASH_SECRET: ${VNP_HASH_SECRET:-}
+      VNP_PAY_URL: ${VNP_PAY_URL:-https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
+      VNP_RETURN_URL: ${VNP_RETURN_URL:-http://localhost:8080/api/payments/vnpay/return}
+      VNP_FRONTEND_RESULT_URL: ${VNP_FRONTEND_RESULT_URL:-http://localhost:8082/payment-result}
+      VNP_UPDATE_ON_RETURN: ${VNP_UPDATE_ON_RETURN:-true}
+      LOCATION_API_URL: ${LOCATION_API_URL:-https://provinces.open-api.vn/api/v1}
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    volumes:
+      - uploads_data:/app/uploads
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - store24
+
+  frontend:
+    profiles: ["app"]
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: /api
+    container_name: online-store24-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-8082}:80"
+    depends_on:
+      - backend
+    networks:
+      - store24
+
+volumes:
+  mysql_data:
+    name: online_store24_mysql_data
+  uploads_data:
+    name: online_store24_uploads
+
+networks:
+  store24:
+    name: online_store24_network
